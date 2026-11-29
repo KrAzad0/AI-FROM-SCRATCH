@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createGPT,tokenize,pairs,vocab,metrics} from './model.js';
+const m=new Map(vocab.map((x,i)=>[x,i])),enc=s=>tokenize(s).map(x=>m.get(x)??0);
+const model=createGPT(vocab.length);
+const q=enc('<bos> <user> what is a photon? <assistant>');
+assert.equal(model.parameterCount,10176);
+assert.equal(model.forward(q).logits.length,vocab.length);
+assert.ok(model.forward(q).logits.every(Number.isFinite));
+const y=m.get('a'),before=model.loss(q,y);
+for(let i=0;i<40;i++)model.train(q,y);
+assert.ok(model.loss(q,y)<before);
+const checkpoint=JSON.parse(readFileSync(new URL('./checkpoint.json',import.meta.url),'utf8'));
+model.load(checkpoint);
+const clone=createGPT(vocab.length);clone.load(model.save());
+assert.ok(Math.abs(clone.loss(q,y)-model.loss(q,y))<1e-6);
+let exact=0;
+for(const [prompt,answer] of pairs){const x=enc('<bos> <user> '+prompt+' <assistant>'),out=[];for(let i=0;i<24;i++){const n=model.sample(x,0);if(vocab[n]==='<eos>')break;x.push(n);out.push(vocab[n]);}if(out.join(' ')===tokenize(answer).join(' '))exact++;}
+assert.equal(exact,metrics.exactTrainingPrompts);
+console.log('PASS: dimensions, finite logits, learning, checkpoint round trip, '+exact+'/'+pairs.length+' in-sample completions');
